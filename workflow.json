@@ -1,0 +1,239 @@
+{
+  "name": "Deadline Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"]
+      },
+      "id": "node-telegram-trigger",
+      "name": "Telegram Message Received",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 160],
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $input.first().json.message?.text || '';\nconst chatId = $input.first().json.message?.chat?.id;\n\nif (!text.includes('|')) {\n  return [{ json: { valid: false, chatId, error: '❌ Wrong format. Send like this:\\nMath Exam | 2026-04-10' } }];\n}\n\nconst parts = text.split('|');\nconst assignment = parts[0].trim();\nconst deadline = parts[1].trim();\n\nconst dateRegex = /^\\d{4}-\\d{2}-\\d{2}$/;\nif (!dateRegex.test(deadline)) {\n  return [{ json: { valid: false, chatId, error: '❌ Date must be in YYYY-MM-DD format. Example: 2026-04-10' } }];\n}\n\nreturn [{ json: { valid: true, assignment, deadline, chatId } }];"
+      },
+      "id": "node-parse",
+      "name": "Parse Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 160]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.valid }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "node-if",
+      "name": "Valid Format?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [640, 160]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Sheet1",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Assignment": "={{ $json.assignment }}",
+            "Deadline": "={{ $json.deadline }}",
+            "Reminded": "FALSE",
+            "Done": "FALSE"
+          }
+        }
+      },
+      "id": "node-sheets-add",
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [860, 80],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Message').item.json.chatId }}",
+        "text": "✅ Got it!\n\n📚 *{{ $('Parse Message').item.json.assignment }}*\n📅 Due: {{ $('Parse Message').item.json.deadline }}\n\nI'll remind you 24 hours before!",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "node-confirm",
+      "name": "Send Confirmation",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1080, 80],
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.error }}",
+        "additionalFields": {}
+      },
+      "id": "node-error",
+      "name": "Send Error Message",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [860, 260],
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node-schedule",
+      "name": "Every Day at 9am",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 500]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Sheet1",
+        "options": {}
+      },
+      "id": "node-sheets-read",
+      "name": "Get All Deadlines",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [420, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all();\n\nconst today = new Date();\nconst tomorrow = new Date(today);\ntomorrow.setDate(tomorrow.getDate() + 1);\nconst tomorrowStr = tomorrow.toISOString().split('T')[0];\n\nconst due = rows.filter(row => {\n  return row.json.Deadline === tomorrowStr &&\n         row.json.Reminded !== 'TRUE' &&\n         row.json.Done !== 'TRUE';\n});\n\nif (due.length === 0) return [];\n\nreturn due.map(row => ({ json: row.json }));"
+      },
+      "id": "node-filter",
+      "name": "Filter Due Tomorrow",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 500]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "⏰ *24 Hour Reminder!*\n\n📚 *{{ $json.Assignment }}* is due tomorrow!\n📅 Deadline: {{ $json.Deadline }}\n\nDon't forget to submit on time! 💪",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "node-remind",
+      "name": "Send Reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [860, 500],
+      "credentials": {
+        "telegramApi": {
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": "YOUR_GOOGLE_SHEET_ID",
+        "sheetName": "Sheet1",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Assignment": "={{ $json.Assignment }}",
+            "Deadline": "={{ $json.Deadline }}",
+            "Reminded": "TRUE",
+            "Done": "={{ $json.Done }}"
+          }
+        },
+        "where": {
+          "values": [
+            {
+              "lookupColumn": "Assignment",
+              "lookupValue": "={{ $json.Assignment }}"
+            }
+          ]
+        }
+      },
+      "id": "node-sheets-update",
+      "name": "Mark as Reminded",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1080, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Message Received": {
+      "main": [[{ "node": "Parse Message", "type": "main", "index": 0 }]]
+    },
+    "Parse Message": {
+      "main": [[{ "node": "Valid Format?", "type": "main", "index": 0 }]]
+    },
+    "Valid Format?": {
+      "main": [
+        [{ "node": "Save to Google Sheets", "type": "main", "index": 0 }],
+        [{ "node": "Send Error Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Save to Google Sheets": {
+      "main": [[{ "node": "Send Confirmation", "type": "main", "index": 0 }]]
+    },
+    "Every Day at 9am": {
+      "main": [[{ "node": "Get All Deadlines", "type": "main", "index": 0 }]]
+    },
+    "Get All Deadlines": {
+      "main": [[{ "node": "Filter Due Tomorrow", "type": "main", "index": 0 }]]
+    },
+    "Filter Due Tomorrow": {
+      "main": [[{ "node": "Send Reminder", "type": "main", "index": 0 }]]
+    },
+    "Send Reminder": {
+      "main": [[{ "node": "Mark as Reminded", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "tags": []
+}
